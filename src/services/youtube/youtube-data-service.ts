@@ -11,5 +11,5 @@ export interface YouTubeDataService {
     videoId: string;
     sourceUrl: string;
     language: string;
-  }): Promise<ShortsTranscript | null>;
+  }): Promise<ShortsTranscript>;
 }

@@ -36,11 +36,24 @@ class TestYouTubeDataService implements YouTubeDataService {
     videoId: string;
     sourceUrl: string;
     language: string;
-  }): Promise<ShortsTranscript | null> {
+  }): Promise<ShortsTranscript> {
+    const segments = [
+      {
+        startSeconds: 0,
+        endSeconds: 3,
+        text: "The creator opens with a practical problem.",
+      },
+      {
+        startSeconds: 3,
+        endSeconds: 9,
+        text: "The middle shows a simple before and after.",
+      },
+    ];
+
     return {
-      videoId: params.videoId,
-      sourceUrl: params.sourceUrl,
-      language: params.language,
+      available: true,
+      source: "youtube-caption",
+      fullText: segments.map((segment) => segment.text).join(" "),
       segments: [
         {
           startSeconds: 0,
@@ -53,6 +66,10 @@ class TestYouTubeDataService implements YouTubeDataService {
           text: "The middle shows a simple before and after.",
         },
       ],
+      first3SecText:
+        "The creator opens with a practical problem. The middle shows a simple before and after.",
+      first5SecText:
+        "The creator opens with a practical problem. The middle shows a simple before and after.",
     };
   }
 }
@@ -76,8 +93,9 @@ describe("ShortsResearchService", () => {
       expect(result.value.error).toBeNull();
       expect(result.value.video.title).toContain("abc123");
       expect(result.value.comments.length).toBeGreaterThan(0);
-      expect(result.value.transcript?.fullText).toContain("practical problem");
-      expect(result.value.transcript?.segments.length).toBeGreaterThan(0);
+      expect(result.value.transcript.fullText).toContain("practical problem");
+      expect(result.value.transcript.segments.length).toBeGreaterThan(0);
+      expect(result.value.analysis?.actualHook).toContain("practical problem");
       expect(result.value.analysis?.ideas.length).toBeGreaterThan(0);
       expect(result.value.meta.isMock).toBe(false);
     }

@@ -114,13 +114,13 @@ export class YouTubeHttpDataService implements YouTubeDataService {
     videoId: string;
     sourceUrl: string;
     language: string;
-  }): Promise<ShortsTranscript | null> {
+  }): Promise<ShortsTranscript> {
     const tracks = await this.getCaptionTracks(params.videoId);
     const selectedTrack =
       tracks.find((track) => track.langCode === params.language) ?? tracks[0];
 
     if (!selectedTrack) {
-      return null;
+      return unavailableTranscript();
     }
 
     const url = new URL("https://video.google.com/timedtext");
@@ -138,14 +138,18 @@ export class YouTubeHttpDataService implements YouTubeDataService {
     const segments = toTranscriptSegments(payload);
 
     if (segments.length === 0) {
-      return null;
+      return unavailableTranscript();
     }
 
+    const fullText = segments.map((segment) => segment.text).join(" ");
+
     return {
-      videoId: params.videoId,
-      sourceUrl: params.sourceUrl,
-      language: selectedTrack.langCode,
+      available: true,
+      source: "youtube-caption",
+      fullText,
       segments,
+      first3SecText: textUntilSecond(segments, 3),
+      first5SecText: textUntilSecond(segments, 5),
     };
   }
 
@@ -271,3 +275,25 @@ const toTranscriptSegments = (
       };
     })
     .filter((segment) => segment.text) ?? [];
+
+const textUntilSecond = (
+  segments: TranscriptSegment[],
+  maxStartSeconds: number,
+) => {
+  const text = segments
+    .filter((segment) => segment.startSeconds <= maxStartSeconds)
+    .map((segment) => segment.text)
+    .join(" ")
+    .trim();
+
+  return text || null;
+};
+
+export const unavailableTranscript = (): ShortsTranscript => ({
+  available: false,
+  source: "unavailable",
+  fullText: null,
+  segments: [],
+  first3SecText: null,
+  first5SecText: null,
+});

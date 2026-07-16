@@ -10,7 +10,9 @@ import type { ShortsResearchRepository } from "../repositories/shorts-research-r
 import { type AppResult, ok } from "../types/result.js";
 import { parseYouTubeVideoId } from "../utils/youtube-url.js";
 import type { ShortsAnalysisService } from "./openai/shorts-analysis-service.js";
+import { fallbackYoutubeTranscriptWithOpenAiStt } from "./transcript.service.js";
 import type { YouTubeDataService } from "./youtube/youtube-data-service.js";
+import { unavailableTranscript } from "./youtube/youtube-http-data-service.js";
 
 export interface ResearchShortsInput {
   url: string;
@@ -28,6 +30,7 @@ export class ShortsResearchService {
     private readonly shortsAnalysisService: ShortsAnalysisService,
     private readonly shortsResearchRepository: ShortsResearchRepository,
     private readonly logger?: ShortsResearchLogger,
+    private readonly openAiApiKey?: string,
   ) {}
 
   async research(
@@ -143,18 +146,46 @@ export class ShortsResearchService {
   ) {
     try {
       const transcript = await this.youtubeDataService.getTranscript(params);
-      if (!transcript) {
-        warnings.push("Transcript is unavailable; transcript=null was used.");
+      if (transcript.fullText) {
+        return transcript;
       }
-      return transcript;
+
+      warnings.push(
+        "YouTube transcript is unavailable; OpenAI STT fallback was attempted.",
+      );
+      return await this.resolveTranscriptFallback(params.sourceUrl, warnings);
     } catch (error) {
       this.logger?.error("YouTube transcript failed", {
         videoId: params.videoId,
         error: this.errorMessage(error),
       });
-      warnings.push("Transcript collection failed; transcript=null was used.");
-      return null;
+      warnings.push(
+        "YouTube transcript collection failed; OpenAI STT fallback was attempted.",
+      );
+      return await this.resolveTranscriptFallback(params.sourceUrl, warnings);
     }
+  }
+
+  private async resolveTranscriptFallback(
+    sourceUrl: string,
+    warnings: string[],
+  ): Promise<ShortsTranscript> {
+    const fallback = await fallbackYoutubeTranscriptWithOpenAiStt(
+      sourceUrl,
+      this.openAiApiKey,
+      this.logger,
+    );
+    warnings.push(...fallback.warnings);
+
+    if (fallback.transcript?.fullText) {
+      warnings.push(
+        "Transcript was generated from YouTube audio by OpenAI STT.",
+      );
+      return fallback.transcript;
+    }
+
+    warnings.push("Transcript is unavailable; transcript=null was used.");
+    return unavailableTranscript();
   }
 
   private async resolveAnalysis(params: {
@@ -169,7 +200,10 @@ export class ShortsResearchService {
     const startedAt = Date.now();
 
     try {
-      const analysis = await this.shortsAnalysisService.analyzeShorts(params);
+      const analysis = this.enforceActualHook(
+        await this.shortsAnalysisService.analyzeShorts(params),
+        params.transcript,
+      );
       this.logger?.info("OpenAI analysis completed", {
         responseTimeMs: Date.now() - startedAt,
       });
@@ -198,19 +232,50 @@ export class ShortsResearchService {
       success: true,
       video: research.video,
       comments: research.comments,
-      transcript: research.transcript
-        ? this.toTranscriptResponse(research.transcript)
-        : null,
+      transcript: research.transcript,
       analysis: research.analysis,
       meta: research.meta,
       error: research.error,
     };
   }
 
-  private toTranscriptResponse(transcript: ShortsTranscript) {
+  private enforceActualHook(
+    analysis: ShortsAnalysis,
+    transcript: ShortsTranscript,
+  ): ShortsAnalysis {
+    const actualHook = analysis.actualHook?.trim() || null;
+    const allowedText = [transcript.first3SecText, transcript.first5SecText]
+      .filter(Boolean)
+      .join(" ");
+
+    if (
+      !actualHook ||
+      !transcript.available ||
+      !allowedText.includes(actualHook)
+    ) {
+      return {
+        ...analysis,
+        actualHook: null,
+        report: {
+          ...analysis.report,
+          hookLayer: {
+            ...analysis.report.hookLayer,
+            actualHook: null,
+          },
+        },
+      };
+    }
+
     return {
-      fullText: transcript.segments.map((segment) => segment.text).join(" "),
-      segments: transcript.segments,
+      ...analysis,
+      actualHook,
+      report: {
+        ...analysis.report,
+        hookLayer: {
+          ...analysis.report.hookLayer,
+          actualHook,
+        },
+      },
     };
   }
 

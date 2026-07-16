@@ -9,7 +9,7 @@ export interface ShortsAnalysisService {
   analyzeShorts(params: {
     video: ShortsVideoMetadata;
     comments: ShortsComment[];
-    transcript: ShortsTranscript | null;
+    transcript: ShortsTranscript;
     language: string;
   }): Promise<ShortsAnalysis>;
 }
